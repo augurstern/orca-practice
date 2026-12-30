@@ -312,6 +312,28 @@ def test_scan_root_error_reports_job_error_and_server_stays_usable(
     assert final["status"] == "done"
 
 
+def test_finished_jobs_are_pruned_to_recent_limit(
+    server: ServerHarness, tmp_path: Path, make_file: Callable[[Path, int], Path]
+):
+    root = tmp_path / "scanroot"
+    make_file(root / "a.txt", 5)
+    job_ids: list[str] = []
+    for _ in range(12):
+        status, payload = server.post("/api/scan", {"path": str(root)})
+        assert status == 202
+        job_id = payload["jobId"]
+        job_ids.append(job_id)
+        assert _wait_for_job(server, job_id)["status"] == "done"
+
+    assert len(server.state.jobs) <= 10
+    status, payload = server.get(f"/api/scan/{job_ids[0]}")
+    assert status == 404
+    assert payload["error"]["code"] == "unknown_job"
+    status, payload = server.get(f"/api/scan/{job_ids[-1]}")
+    assert status == 200
+    assert payload["status"] == "done"
+
+
 def test_unknown_job_404_and_method_not_allowed_405(server: ServerHarness):
     status, payload = server.get("/api/scan/does-not-exist")
     assert status == 404

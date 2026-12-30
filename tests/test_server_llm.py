@@ -276,6 +276,9 @@ def test_config_put_invalid_returns_400_and_writes_nothing(
         {"base_url": "http://x/v1", "model": "  "},
         {"model": "m"},
         {"base_url": "http://x/v1"},
+        {"base_url": "http://[", "model": "m"},
+        {"base_url": "http://a b", "model": "m"},
+        {"base_url": "http://:8080", "model": "m"},
     ]
     for body in cases:
         status, payload, _ = harness.put("/api/config", body)
@@ -314,6 +317,54 @@ def test_config_corrupt_file_is_treated_as_defaults(
 
 
 # --------------------------------------------------------------------------- diagnose
+
+
+@pytest.mark.parametrize("bad_base_url", ["http://[", "http://a b", "http://:8080"])
+def test_diagnose_malformed_base_url_from_config_returns_502_not_500(
+    harness: Harness, llm_env: Path, tmp_path: Path, bad_base_url: str
+):
+    llm_env.mkdir(parents=True, exist_ok=True)
+    (llm_env / "config.json").write_text(
+        json.dumps(
+            {
+                "llm": {
+                    "base_url": bad_base_url,
+                    "model": "stub-model",
+                    "api_key": "sk-secret-file",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    root = _make_tree(tmp_path)
+    harness.scan(root)
+
+    status, payload, text = harness.post("/api/diagnose")
+
+    assert status == 502, payload
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "network_error"
+    assert "接口地址格式不正确" in payload["error"]["message"]
+    assert "sk-secret-file" not in text
+
+
+def test_explain_malformed_base_url_from_env_returns_502_not_500(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("DEVDOCTOR_LLM_API_KEY", "sk-secret-env")
+    monkeypatch.setenv("DEVDOCTOR_LLM_BASE_URL", "http://:8080")
+    monkeypatch.setenv("DEVDOCTOR_LLM_MODEL", "stub-model")
+
+    status, payload, text = harness.post(
+        "/api/explain",
+        {"name": "x", "path": "/tmp/x", "kind": "file"},
+    )
+
+    assert status == 502, payload
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "network_error"
+    assert "接口地址格式不正确" in payload["error"]["message"]
+    assert "sk-secret-env" not in text
 
 
 def test_diagnose_without_scan_400_no_scan(harness: Harness):

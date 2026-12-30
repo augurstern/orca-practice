@@ -17,6 +17,8 @@ from devdoctor.pathenv import inspect_path
 from devdoctor.scan import DEFAULT_LARGE_MB, ScanError, ScanProgress, scan_path
 
 MAX_BODY_BYTES = 65_536
+MAX_DRAIN_BYTES = MAX_BODY_BYTES * 16
+MAX_FINISHED_JOBS = 10
 UI_TOP = 15
 _WEB_DIR = Path(__file__).with_name("web")
 _STATIC_ROUTES = {
@@ -76,6 +78,17 @@ class DevDoctorState:
         self.llm_explain = llm_explain
 
 
+def _prune_jobs_locked(state: DevDoctorState) -> None:
+    """Keep only the most recent finished jobs (plus any running job)."""
+    finished = [
+        job_id for job_id, job in state.jobs.items() if job.get("status") != "running"
+    ]
+    excess = len(finished) - MAX_FINISHED_JOBS
+    if excess > 0:
+        for job_id in finished[:excess]:
+            state.jobs.pop(job_id, None)
+
+
 def _set_job_error(state: DevDoctorState, job_id: str, code: str, message: str) -> None:
     with state.lock:
         job = state.jobs.get(job_id)
@@ -84,6 +97,7 @@ def _set_job_error(state: DevDoctorState, job_id: str, code: str, message: str) 
             job["error"] = {"code": code, "message": message}
         if state.current_job_id == job_id:
             state.current_job_id = None
+        _prune_jobs_locked(state)
 
 
 def _run_scan_job(state: DevDoctorState, job_id: str, path: str) -> None:
@@ -123,6 +137,7 @@ def _run_scan_job(state: DevDoctorState, job_id: str, path: str) -> None:
             job["result"] = result
         if state.current_job_id == job_id:
             state.current_job_id = None
+        _prune_jobs_locked(state)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -369,6 +384,13 @@ class Handler(BaseHTTPRequestHandler):
         if length < 0:
             raise _HTTPError(400, "bad_request", "Content-Length 无效。")
         if length > MAX_BODY_BYTES:
+            if length <= MAX_DRAIN_BYTES:
+                remaining = length
+                while remaining > 0:
+                    chunk = self.rfile.read(min(remaining, 65_536))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
             raise _HTTPError(413, "payload_too_large", "请求体过大（上限 64 KB）。")
         if length == 0:
             return b""

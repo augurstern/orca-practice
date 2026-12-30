@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import json
 import threading
 import time
@@ -300,6 +301,11 @@ def test_save_config_keeps_and_clears_key_and_never_returns_key(isolated_config:
         ("", "m"),
         ("http://x/v1", ""),
         ("http://x/v1", "   "),
+        ("http://[", "m"),
+        ("http://a b", "m"),
+        ("http://:8080", "m"),
+        ("http://", "m"),
+        ("http://example.com:bad", "m"),
     ],
 )
 def test_save_config_rejects_invalid_and_writes_nothing(
@@ -399,6 +405,51 @@ def test_chat_completion_timeout(stub: StubServer):
         chat_completion([{"role": "user", "content": "hi"}], timeout=0.1)
     assert excinfo.value.code == "timeout"
     assert "超时" in excinfo.value.message
+
+
+@pytest.mark.parametrize(
+    "bad_base_url",
+    ["http://[", "http://a b", "http://:8080", "http://"],
+)
+def test_chat_completion_malformed_base_url_is_readable_network_error(
+    monkeypatch: pytest.MonkeyPatch, bad_base_url: str
+):
+    monkeypatch.setenv("DEVDOCTOR_LLM_API_KEY", "sk-secret-abc")
+    monkeypatch.setenv("DEVDOCTOR_LLM_BASE_URL", bad_base_url)
+
+    def must_not_call(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("urlopen must not be called for malformed base_url")
+
+    monkeypatch.setattr(urllib.request, "urlopen", must_not_call)
+    with pytest.raises(LLMError) as excinfo:
+        chat_completion([{"role": "user", "content": "hi"}], timeout=1)
+
+    assert excinfo.value.code == "network_error"
+    assert excinfo.value.code != "timeout"
+    assert "接口地址格式不正确" in excinfo.value.message
+    assert "sk-secret-abc" not in str(excinfo.value)
+
+
+def test_chat_completion_request_or_url_errors_map_to_network_error(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    save_config("http://127.0.0.1:9/v1", "stub-model", "sk-secret-abc")
+
+    for raised, where in (
+        (ValueError("bad url"), "request"),
+        (http.client.InvalidURL("bad url"), "urlopen"),
+        (ValueError("bad url"), "urlopen"),
+    ):
+
+        def boom(*args: Any, _raised: BaseException = raised, **kwargs: Any) -> Any:
+            raise _raised
+
+        monkeypatch.setattr(urllib.request, "Request" if where == "request" else "urlopen", boom)
+        with pytest.raises(LLMError) as excinfo:
+            chat_completion([{"role": "user", "content": "hi"}], timeout=1)
+        assert excinfo.value.code == "network_error"
+        assert "接口地址格式不正确" in excinfo.value.message
+        assert "sk-secret-abc" not in str(excinfo.value)
 
 
 def test_chat_completion_connection_refused_is_network_error(

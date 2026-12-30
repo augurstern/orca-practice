@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import math
 import os
@@ -13,6 +14,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_MODEL = "gpt-4o-mini"
@@ -22,6 +24,7 @@ DIGEST_MAX_CHARS = 8192
 DIGEST_STRING_LIMIT = 240
 
 MSG_NOT_CONFIGURED = "还没有配置在线 LLM，请先在设置里填写 API 地址、Key 和模型。"
+MSG_INVALID_BASE_URL = "接口地址格式不正确，请检查设置里的 API 地址。"
 MSG_AUTH_ERROR = "API Key 无效或权限不足，请检查设置。"
 MSG_NOT_FOUND = "接口地址可能不对，请检查 base_url（通常以 /v1 结尾）。"
 MSG_RATE_LIMITED = "请求太频繁或额度不足，请稍后再试。"
@@ -159,6 +162,27 @@ def public_config() -> dict[str, Any]:
     }
 
 
+def _validate_base_url(value: str) -> str:
+    """Validate and normalize an API base URL; raise ValueError if malformed."""
+    cleaned = value.strip()
+    if not (cleaned.startswith("http://") or cleaned.startswith("https://")):
+        raise ValueError("API 地址必须以 http:// 或 https:// 开头。")
+    if any(char.isspace() for char in cleaned):
+        raise ValueError(MSG_INVALID_BASE_URL)
+    try:
+        parsed = urlsplit(cleaned)
+        hostname = parsed.hostname
+        _ = parsed.port
+    except ValueError:
+        raise ValueError(MSG_INVALID_BASE_URL) from None
+    if parsed.scheme not in ("http", "https") or not hostname:
+        raise ValueError(MSG_INVALID_BASE_URL)
+    cleaned = cleaned.rstrip("/")
+    if not cleaned or cleaned in {"http:", "https:"}:
+        raise ValueError("API 地址不完整，请填写到域名或 /v1 路径。")
+    return cleaned
+
+
 def save_config(
     base_url: str,
     model: str,
@@ -168,13 +192,8 @@ def save_config(
     """Validate and atomically persist LLM settings, returning public_config()."""
     if not isinstance(base_url, str) or not isinstance(model, str):
         raise ValueError("API 地址和模型必须是文本。")
-    cleaned_base = base_url.strip()
+    cleaned_base = _validate_base_url(base_url)
     cleaned_model = model.strip()
-    if not (cleaned_base.startswith("http://") or cleaned_base.startswith("https://")):
-        raise ValueError("API 地址必须以 http:// 或 https:// 开头。")
-    cleaned_base = cleaned_base.rstrip("/")
-    if cleaned_base in {"http:", "https:"}:
-        raise ValueError("API 地址不完整，请填写到域名或 /v1 路径。")
     if not cleaned_model:
         raise ValueError("模型名称不能为空。")
 
@@ -234,22 +253,26 @@ def chat_completion(messages: list[dict[str, str]], *, timeout: float = 60.0) ->
     if not cfg.api_key:
         raise LLMError("not_configured", MSG_NOT_CONFIGURED)
 
-    url = f"{cfg.base_url.rstrip('/')}/chat/completions"
+    try:
+        base_url = _validate_base_url(cfg.base_url)
+    except ValueError:
+        raise LLMError("network_error", MSG_INVALID_BASE_URL) from None
+    url = f"{base_url}/chat/completions"
     body = {
         "model": cfg.model,
         "messages": messages,
         "temperature": 0.2,
     }
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {cfg.api_key}",
-            "Content-Type": "application/json",
-        },
-        method="POST",
-    )
     try:
+        request = urllib.request.Request(
+            url,
+            data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {cfg.api_key}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
         with urllib.request.urlopen(request, timeout=timeout) as response:
             raw = response.read()
     except urllib.error.HTTPError as exc:
@@ -264,6 +287,10 @@ def chat_completion(messages: list[dict[str, str]], *, timeout: float = 60.0) ->
     except urllib.error.URLError as exc:
         if isinstance(exc.reason, TimeoutError):
             raise LLMError("timeout", MSG_TIMEOUT) from None
+        raise LLMError("network_error", MSG_NETWORK_ERROR) from None
+    except (ValueError, http.client.InvalidURL, UnicodeError):
+        raise LLMError("network_error", MSG_INVALID_BASE_URL) from None
+    except http.client.HTTPException:
         raise LLMError("network_error", MSG_NETWORK_ERROR) from None
     except OSError:
         raise LLMError("network_error", MSG_NETWORK_ERROR) from None
