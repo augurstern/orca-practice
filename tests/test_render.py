@@ -266,15 +266,20 @@ def test_json_renderers_match_data_models():
     assert scan_data["top"] == 5
     assert scan_data["large_threshold_bytes"] == 2048
     assert scan_data["largest_dirs"] == [
-        {"path": "node_modules", "size_bytes": 2048},
-        {"path": "src", "size_bytes": 100},
+        {"path": "node_modules", "size_bytes": 2048, "modified_ts": None},
+        {"path": "src", "size_bytes": 100, "modified_ts": None},
     ]
     assert scan_data["cache_dirs"] == [
-        {"path": "node_modules", "name": "node_modules", "size_bytes": 2048}
+        {
+            "path": "node_modules",
+            "name": "node_modules",
+            "size_bytes": 2048,
+            "modified_ts": None,
+        }
     ]
     assert scan_data["large_files"] == [
-        {"path": "weird|name.txt", "size_bytes": 3000},
-        {"path": "node_modules/pkg.bin", "size_bytes": 2048},
+        {"path": "weird|name.txt", "size_bytes": 3000, "modified_ts": None},
+        {"path": "node_modules/pkg.bin", "size_bytes": 2048, "modified_ts": None},
     ]
 
     inspection = inspect_path(

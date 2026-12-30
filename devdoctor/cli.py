@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 import math
 import sys
-from collections.abc import Sequence
+import webbrowser
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 from devdoctor import __version__
 from devdoctor.pathenv import inspect_path
@@ -19,6 +21,7 @@ from devdoctor.render import (
     render_scan_text,
 )
 from devdoctor.scan import DEFAULT_LARGE_MB, DEFAULT_TOP, ScanError, scan_path
+from devdoctor.server import create_server
 
 
 def _configure_output() -> None:
@@ -99,13 +102,75 @@ def build_parser() -> argparse.ArgumentParser:
     )
     path_parser.add_argument("--json", action="store_true", help="在标准输出打印 JSON")
     path_parser.add_argument("--report", metavar="FILE.md", help="同时写入 Markdown 报告")
+
+    ui_parser = subparsers.add_parser(
+        "ui",
+        help="启动本地网页界面（仅监听 127.0.0.1）",
+        description="启动本地只读体检界面，并在浏览器中打开页面。服务只监听回环地址。",
+    )
+    ui_parser.add_argument(
+        "--port",
+        type=_non_negative_int,
+        default=0,
+        metavar="N",
+        help="监听端口（默认：0，自动选择空闲端口）",
+    )
+    ui_parser.add_argument(
+        "--no-open",
+        action="store_true",
+        help="启动后不自动打开浏览器",
+    )
     return parser
+
+
+def run_ui(
+    port: int = 0,
+    open_browser: bool = True,
+    *,
+    server_factory: Callable[..., Any] = create_server,
+) -> int:
+    """Start the local web UI server and block until Ctrl+C."""
+    try:
+        server = server_factory(port=port)
+    except (OSError, OverflowError, ValueError) as exc:
+        print(f"错误：无法启动界面服务：{exc}", file=sys.stderr)
+        return 2
+    address = getattr(server, "server_address", ("127.0.0.1", port))
+    host = address[0] if isinstance(address, tuple) and address else "127.0.0.1"
+    actual_port = address[1] if isinstance(address, tuple) and len(address) > 1 else port
+    if not host or host in ("0.0.0.0", "::"):
+        host = "127.0.0.1"
+    url = f"http://{host}:{actual_port}"
+    print(f"devdoctor 界面已启动：{url}", flush=True)
+    print("按 Ctrl+C 退出", flush=True)
+    if open_browser:
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        try:
+            server.shutdown()
+        except Exception:
+            pass
+        try:
+            server.server_close()
+        except Exception:
+            pass
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     _configure_output()
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "ui":
+        return run_ui(args.port, not args.no_open)
 
     if args.command == "scan":
         try:

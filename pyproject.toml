@@ -35,6 +35,9 @@ devdoctor = "devdoctor.cli:main"
 [tool.setuptools.packages.find]
 include = ["devdoctor*"]
 
+[tool.setuptools.package-data]
+"devdoctor" = ["web/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
