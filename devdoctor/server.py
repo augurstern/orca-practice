@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from devdoctor import llm
 from devdoctor.pathenv import inspect_path
 from devdoctor.scan import DEFAULT_LARGE_MB, ScanError, ScanProgress, scan_path
 
@@ -29,6 +30,15 @@ _STATIC_ROUTES = {
 def api_error(code: str, message: str) -> dict[str, Any]:
     """Return the uniform API error envelope."""
     return {"ok": False, "error": {"code": code, "message": message}}
+
+
+def http_status_for_llm_error(exc: llm.LLMError) -> int:
+    """Map an LLM error code to an HTTP status for the local API."""
+    if exc.code in ("not_configured", "bad_model_output"):
+        return 400
+    if exc.code == "timeout":
+        return 504
+    return 502
 
 
 def _utc_now_iso() -> str:
@@ -197,6 +207,27 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_job(job_id)
             return
 
+        if path == "/api/config":
+            if method == "GET":
+                self._send_json(200, {"ok": True, "llm": llm.public_config()})
+            elif method == "PUT":
+                self._handle_config_put()
+            else:
+                raise _HTTPError(405, "method_not_allowed", f"方法 {method} 不被允许。")
+            return
+
+        if path == "/api/diagnose":
+            if method != "POST":
+                raise _HTTPError(405, "method_not_allowed", f"方法 {method} 不被允许。")
+            self._handle_diagnose()
+            return
+
+        if path == "/api/explain":
+            if method != "POST":
+                raise _HTTPError(405, "method_not_allowed", f"方法 {method} 不被允许。")
+            self._handle_explain()
+            return
+
         raise _HTTPError(404, "not_found", "接口不存在。")
 
     def _handle_scan(self) -> None:
@@ -246,6 +277,86 @@ class Handler(BaseHTTPRequestHandler):
             elif job["status"] == "error":
                 payload["error"] = job.get("error")
         self._send_json(200, payload)
+
+    def _handle_config_put(self) -> None:
+        body = self._read_json_object()
+        base_url = body.get("base_url")
+        model = body.get("model")
+        if not isinstance(base_url, str) or not isinstance(model, str):
+            raise _HTTPError(400, "invalid_config", "缺少 API 地址或模型。")
+        api_key = body.get("api_key")
+        if api_key is not None and not isinstance(api_key, str):
+            raise _HTTPError(400, "invalid_config", "API Key 必须是文本。")
+        clear_api_key = body.get("clear_api_key", False)
+        if not isinstance(clear_api_key, bool):
+            raise _HTTPError(400, "invalid_config", "clear_api_key 必须是布尔值。")
+        try:
+            saved = llm.save_config(
+                base_url, model, api_key=api_key, clear_api_key=clear_api_key
+            )
+        except ValueError as exc:
+            raise _HTTPError(400, "invalid_config", str(exc)) from None
+        self._send_json(200, {"ok": True, "llm": saved})
+
+    def _handle_diagnose(self) -> None:
+        self._read_body()  # enforce the request-size limit and drain the body
+        with self.state.lock:
+            result = self.state.last_result
+            home = self.state.home_dir
+        if result is None:
+            raise _HTTPError(400, "no_scan", "还没有体检结果，请先开始体检。")
+        diagnose_fn = self.state.llm_diagnose or llm.diagnose
+        try:
+            diagnosis = diagnose_fn(result, home=home)
+        except llm.LLMError as exc:
+            raise _HTTPError(http_status_for_llm_error(exc), exc.code, exc.message) from None
+        self._send_json(200, {"ok": True, "diagnosis": diagnosis})
+
+    def _handle_explain(self) -> None:
+        body = self._read_json_object()
+        valid_kinds = {"dir", "cache", "file", "path_entry"}
+        name = body.get("name")
+        item_path = body.get("path")
+        kind = body.get("kind")
+        if not isinstance(name, str) or not name.strip():
+            raise _HTTPError(400, "invalid_request", "缺少条目名称。")
+        if not isinstance(item_path, str) or not item_path.strip():
+            raise _HTTPError(400, "invalid_request", "缺少条目路径。")
+        if not isinstance(kind, str) or kind not in valid_kinds:
+            raise _HTTPError(400, "invalid_request", "条目类型无效。")
+
+        item: dict[str, Any] = {"name": name, "path": item_path, "kind": kind}
+        size_bytes = body.get("size_bytes")
+        if size_bytes is not None:
+            if isinstance(size_bytes, bool) or not isinstance(size_bytes, int):
+                raise _HTTPError(400, "invalid_request", "size_bytes 必须是整数。")
+            item["size_bytes"] = size_bytes
+        modified_days = body.get("modified_days")
+        if modified_days is not None:
+            if isinstance(modified_days, bool) or not isinstance(modified_days, int):
+                raise _HTTPError(400, "invalid_request", "modified_days 必须是整数。")
+            item["modified_days"] = modified_days
+        extra = body.get("extra")
+        if extra is not None:
+            if not isinstance(extra, str):
+                raise _HTTPError(400, "invalid_request", "extra 必须是文本。")
+            item["extra"] = extra
+
+        with self.state.lock:
+            home = self.state.home_dir
+        explain_fn = self.state.llm_explain or llm.explain_item
+        try:
+            explained = explain_fn(item, home=home)
+        except llm.LLMError as exc:
+            raise _HTTPError(http_status_for_llm_error(exc), exc.code, exc.message) from None
+        self._send_json(
+            200,
+            {
+                "ok": True,
+                "explanation": explained.get("explanation", ""),
+                "model": explained.get("model", ""),
+            },
+        )
 
     def _read_body(self) -> bytes:
         length_header = self.headers.get("Content-Length")
