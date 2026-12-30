@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import stat
@@ -9,7 +10,15 @@ from pathlib import Path
 
 import pytest
 
-from devdoctor.scan import CACHE_DIR_NAMES, ScanError, scan_path
+from devdoctor.render import render_scan_json
+from devdoctor.scan import (
+    CACHE_DIR_NAMES,
+    CacheDir,
+    ScanError,
+    ScanProgress,
+    SizedPath,
+    scan_path,
+)
 
 
 def _create_symlink(link: Path, target: Path, *, target_is_directory: bool) -> bool:
@@ -393,3 +402,149 @@ def test_scan_rejects_invalid_options(
 ):
     with pytest.raises(error_type):
         scan_path(tmp_path, **kwargs)  # type: ignore[arg-type]
+
+
+def test_sized_path_and_cache_dir_to_dict_include_modified_ts():
+    assert SizedPath("a.txt", 10, 1234).to_dict() == {
+        "path": "a.txt",
+        "size_bytes": 10,
+        "modified_ts": 1234,
+    }
+    assert SizedPath("b.txt", 10, None).to_dict() == {
+        "path": "b.txt",
+        "size_bytes": 10,
+        "modified_ts": None,
+    }
+    assert CacheDir(".cache", ".cache", 20, 5678).to_dict() == {
+        "path": ".cache",
+        "name": ".cache",
+        "size_bytes": 20,
+        "modified_ts": 5678,
+    }
+    assert CacheDir(".venv", ".venv", 20, None).to_dict() == {
+        "path": ".venv",
+        "name": ".venv",
+        "size_bytes": 20,
+        "modified_ts": None,
+    }
+
+
+def test_scan_records_file_and_subtree_newest_mtime(
+    tmp_path: Path, make_file: Callable[[Path, int], Path]
+):
+    root = tmp_path / "root"
+    a = make_file(root / "a.txt", 10)
+    b = make_file(root / "sub" / "b.txt", 20)
+    d = make_file(root / "sub" / "c" / "d.txt", 30)
+    empty = root / ".cache"
+    empty.mkdir(parents=True)
+
+    os.utime(a, (1000, 1000))
+    os.utime(b, (2000, 2000))
+    os.utime(d, (1500, 1500))
+    os.utime(root / "sub", (900, 900))
+    os.utime(empty, (3000, 3000))
+
+    result = scan_path(root, top=10, large_mb=0)
+
+    files = {item.path: item for item in result.largest_files}
+    assert files["a.txt"].modified_ts == 1000
+    assert files["sub/b.txt"].modified_ts == 2000
+    assert files["sub/c/d.txt"].modified_ts == 1500
+
+    large = {item.path: item for item in result.large_files}
+    assert large["a.txt"].modified_ts == 1000
+    assert large["sub/b.txt"].modified_ts == 2000
+
+    dirs = {item.path: item for item in result.largest_dirs}
+    assert dirs["sub"].modified_ts == 2000
+    assert dirs["sub/c"].modified_ts == 1500
+    assert dirs[".cache"].modified_ts == 3000
+
+    (empty_cache,) = [item for item in result.cache_dirs if item.path == ".cache"]
+    assert empty_cache.modified_ts == 3000
+
+
+def test_scan_cache_dir_modified_ts_uses_subtree_newest(
+    tmp_path: Path, make_file: Callable[[Path, int], Path]
+):
+    root = tmp_path / "root"
+    old = make_file(root / ".cache" / "old.bin", 10)
+    new = make_file(root / ".cache" / "nested" / "new.bin", 10)
+    os.utime(old, (500, 500))
+    os.utime(new, (2500, 2500))
+    os.utime(root / ".cache", (100, 100))
+
+    result = scan_path(root, top=5, large_mb=1)
+
+    (cache,) = result.cache_dirs
+    assert cache.path == ".cache"
+    assert cache.modified_ts == 2500
+    top_dirs = {item.path: item for item in result.largest_dirs}
+    assert top_dirs[".cache"].modified_ts == 2500
+    assert top_dirs[".cache/nested"].modified_ts == 2500
+
+
+def test_scan_progress_callback_receives_monotonic_counts_and_final_call(
+    tmp_path: Path, make_file: Callable[[Path, int], Path]
+):
+    root = tmp_path / "root"
+    for index in range(450):
+        make_file(root / f"dir{index % 5}" / f"file{index}.bin", 3)
+
+    progress: list[ScanProgress] = []
+
+    result = scan_path(root, top=5, large_mb=1, progress_cb=progress.append)
+
+    assert progress, "callback should be called at least at the end"
+    files = [item.files for item in progress]
+    dirs = [item.dirs for item in progress]
+    byte_counts = [item.bytes for item in progress]
+    assert files == sorted(files)
+    assert dirs == sorted(dirs)
+    assert byte_counts == sorted(byte_counts)
+    assert all(isinstance(item.current, str) for item in progress)
+    assert progress[-1].files == result.total_files
+    assert progress[-1].dirs == result.total_dirs
+    assert progress[-1].bytes == result.total_bytes
+    assert len(progress) >= 3
+
+    def explode(_: ScanProgress) -> None:
+        raise RuntimeError("callback failure must be ignored")
+
+    still_ok = scan_path(root, top=5, large_mb=1, progress_cb=explode)
+    assert still_ok.total_files == result.total_files
+
+
+def test_scan_json_output_keeps_existing_keys(
+    tmp_path: Path, make_file: Callable[[Path, int], Path]
+):
+    root = tmp_path / "root"
+    make_file(root / "a.txt", 10)
+    make_file(root / ".cache" / "b.txt", 20)
+
+    result = scan_path(root, top=5, large_mb=0)
+    data = json.loads(render_scan_json(result))
+
+    expected_top_level = {
+        "root",
+        "total_bytes",
+        "total_files",
+        "total_dirs",
+        "skipped",
+        "skipped_links",
+        "skipped_errors",
+        "top",
+        "large_threshold_bytes",
+        "largest_dirs",
+        "largest_files",
+        "cache_dirs",
+        "large_files",
+    }
+    assert set(data) == expected_top_level
+    for key in ("largest_dirs", "largest_files", "cache_dirs", "large_files"):
+        assert data[key], key
+        for item in data[key]:
+            assert "path" in item
+            assert "size_bytes" in item
+            assert "modified_ts" in item

@@ -58,19 +58,27 @@ def test_scan_json_output_with_report(
     assert data["skipped_errors"] == 0
     assert data["top"] == 3
     assert data["large_threshold_bytes"] == int(0.001 * 1024 * 1024)
-    assert data["largest_dirs"] == [
+    for key in ("largest_dirs", "largest_files", "cache_dirs", "large_files"):
+        assert all(isinstance(item["modified_ts"], int) for item in data[key])
+
+    def strip_mtime(items: list[dict[str, object]]) -> list[dict[str, object]]:
+        return [{k: v for k, v in item.items() if k != "modified_ts"} for item in items]
+
+    assert strip_mtime(data["largest_dirs"]) == [
         {"path": ".venv", "size_bytes": 2048},
         {"path": "src", "size_bytes": 123},
     ]
-    assert data["largest_files"] == [
+    assert strip_mtime(data["largest_files"]) == [
         {"path": ".venv/lib.bin", "size_bytes": 2048},
         {"path": "src/main.py", "size_bytes": 123},
         {"path": "notes.txt", "size_bytes": 30},
     ]
-    assert data["cache_dirs"] == [
+    assert strip_mtime(data["cache_dirs"]) == [
         {"path": ".venv", "name": ".venv", "size_bytes": 2048}
     ]
-    assert data["large_files"] == [{"path": ".venv/lib.bin", "size_bytes": 2048}]
+    assert strip_mtime(data["large_files"]) == [
+        {"path": ".venv/lib.bin", "size_bytes": 2048}
+    ]
 
     assert report.exists()
     report_text = report.read_text(encoding="utf-8")
