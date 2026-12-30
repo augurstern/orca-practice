@@ -1,4 +1,4 @@
-﻿/* devdoctor v2 checkup-report theme. Tokens live on .sheet to avoid global leakage. */
+/* devdoctor v2 checkup-report theme. Tokens live on .sheet to avoid global leakage. */
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; padding: 0; }
