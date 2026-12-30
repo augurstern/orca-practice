@@ -18,12 +18,13 @@
 
 需要 **Python >= 3.11**。运行时只使用标准库；`pytest` 和 `ruff` 是开发依赖。
 
-PowerShell：
+推荐先在项目目录创建独立的虚拟环境（`.venv/` 已写入 `.gitignore`），再在虚拟环境里用 `python -m pip` 安装，避免 `pip` 指向其他 Python 版本：
+
+Windows（PowerShell）：
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -e ".[dev]"
+.\.venv\Scripts\python -m pip install -e ".[dev]"
 ```
 
 macOS / Linux：
@@ -34,7 +35,24 @@ source .venv/bin/activate
 python -m pip install -e ".[dev]"
 ```
 
-只安装运行所需部分可用 `python -m pip install -e .`。安装后可以直接运行 `devdoctor`，也可以运行 `python -m devdoctor`。
+安装后可以直接运行，或激活虚拟环境后运行：
+
+```powershell
+.\.venv\Scripts\devdoctor.exe path
+# 或使用虚拟环境里的 Python 模块入口
+.\.venv\Scripts\python -m devdoctor path
+# 或先激活虚拟环境（PowerShell: .\.venv\Scripts\Activate.ps1；macOS/Linux: source .venv/bin/activate）
+devdoctor path
+```
+
+只安装运行所需部分可用 `.\.venv\Scripts\python -m pip install -e .`（macOS / Linux 为 `python -m pip install -e .`）。
+
+> **Windows 提示**：直接运行裸 `pip` 可能属于另一个 Python 安装（例如旧版 Python 3.8），而不是 `python` 指向的 3.11。建议始终使用 `.\.venv\Scripts\python -m pip`（激活虚拟环境后可用 `python -m pip`）。
+
+### 故障排查
+
+- `ERROR: Package 'devdoctor' requires a different Python: ... not in '>=3.11'`：使用的 `pip` 来自较旧的 Python 安装。请改用 `.\.venv\Scripts\python -m pip` 安装，并检查 `python --version` 与 `where.exe pip` 确认 `python` 和 `pip` 的来源。
+- 安装时报 `No matching distribution found for setuptools>=...`：通常是镜像源缓存过旧。本项目构建要求为 `setuptools>=61`，可更新镜像缓存后重试，或临时指定官方源 / 其他镜像，例如 `.\.venv\Scripts\python -m pip install -e ".[dev]" --index-url https://pypi.org/simple`。
 
 ## 使用
 
