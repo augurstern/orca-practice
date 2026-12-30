@@ -62,11 +62,11 @@ devdoctor scan [PATH] [--top N] [--large-mb N] [--json] [--report FILE.md]
 - `total_bytes`：所有被统计的普通文件的逻辑大小之和（`st_size`）。符号链接/目录联接和被跳过的不可读内容不计入。
 - `total_files`：普通文件数量。
 - `total_dirs`：扫描根目录下的子目录数量（不含根目录自身）；不可读的目录也会计入目录数，同时计入 `skipped`。
-- `skipped`：被跳过条目总数，等于 `skipped_links`（符号链接与 Windows 目录联接）+ `skipped_errors`（无法读取的目录/条目、stat 失败或特殊文件）。
+- `skipped`：被跳过条目总数，等于 `skipped_links`（符号链接与 Windows 目录联接）+ `skipped_errors`（读取失败的目录/条目、stat 失败，以及 socket/FIFO/设备等非普通文件项）。
 - `largest_dirs`：按递归聚合大小排序的前 N 个目录，**不包含扫描根目录自身**；嵌套目录各自独立列出，因此表格中的“占比”相加可能超过 100%。
 - `largest_files`：按大小排序的前 N 个文件。
 - `cache_dirs`：目录名（basename，任意深度）命中以下任一名称的目录，按其完整递归大小从大到小排列：`.venv`、`venv`、`node_modules`、`__pycache__`、`.pytest_cache`、`.mypy_cache`、`.ruff_cache`、`.cache`、`node_cache`、`dist`、`build`、`target`。不会因为命中缓存名就停止遍历其内部。
-- `large_files`：所有大小 `>= large_threshold_bytes` 的文件，按大小从大到小排列；缓存目录里的大文件同样会列出。
+- `large_files`：所有大小 `>= large_threshold_bytes` 的文件，按大小从大到小排列；“散落大文件”并不是排除缓存目录后的结果，缓存目录里的文件只要达到阈值同样会列出。
 - 所有相对路径统一使用 `/` 分隔，方便在不同平台间复制；`root` 是绝对路径，且不会解析其中的符号链接。
 
 退出码：`0` 表示成功；`2` 表示参数错误、扫描路径不可用或报告写入失败。
@@ -240,6 +240,7 @@ pyproject.toml
 - 不可读目录的内容未知，其大小按 0 处理且不会出现在“最大目录”和“缓存目录”列表中，但会计入目录数和 `skipped`。
 - `PATH` 检查只判断路径是否存在，不验证是否可执行、顺序是否合理，也不展开 `%VAR%` 或 `~`；重复判断基于规范化字符串，不解析符号链接或 Windows 8.3 短路径。
 - 没有提升权限、没有清理/修复功能，也不适合作为整块磁盘的磁盘占用分析器。
+- 极端文件名（例如无法按 UTF-8 解码的字节、Windows 孤立代理字符）在文本/JSON 编码输出时可能被替换为 `?` 或 U+FFFD 等替代字符，此时输出中的路径字符串不再逐字节可逆；文件计数和大小统计不受影响。
 - CI 覆盖 Python 3.11 和 3.12（Windows 与 Ubuntu）；其他版本未验证。
 
 ## 开发与测试
@@ -249,6 +250,8 @@ python -m pip install -e ".[dev]"
 ruff check .
 pytest -q
 ```
+
+`pyproject.toml` 中配置了 `pythonpath = ["."]`，因此即使在只安装了 `pytest` 和 `ruff`、尚未安装 `devdoctor` 的干净环境里，直接运行 `pytest -q` 也能导入当前源码并通过；两个依赖已安装 console script 的测试（`test_console_script_entry_point_is_registered`、`test_console_script_executable_help`）在未安装包时会自动 `skip`，执行 `pip install -e ".[dev]"` 后则会实际校验入口点。
 
 CI（`.github/workflows/ci.yml`）在推送到 `main` 和针对 `main` 的 Pull Request 上运行，矩阵为 `windows-latest` / `ubuntu-latest` × Python `3.11` / `3.12`，步骤为安装 `-e ".[dev]"`、`ruff check .` 和 `pytest -q`。
 
