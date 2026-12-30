@@ -485,6 +485,21 @@ def test_scan_cache_dir_modified_ts_uses_subtree_newest(
     assert top_dirs[".cache/nested"].modified_ts == 2500
 
 
+def test_scan_dir_with_only_empty_subdirs_uses_own_mtime(tmp_path: Path):
+    root = tmp_path / "root"
+    parent = root / "parent"
+    empty = parent / "empty"
+    empty.mkdir(parents=True)
+    os.utime(empty, (100, 100))
+    os.utime(parent, (500, 500))
+
+    result = scan_path(root, top=5, large_mb=1)
+
+    dirs = {item.path: item for item in result.largest_dirs}
+    assert dirs["parent/empty"].modified_ts == 100
+    assert dirs["parent"].modified_ts == 500
+
+
 def test_scan_progress_callback_receives_monotonic_counts_and_final_call(
     tmp_path: Path, make_file: Callable[[Path, int], Path]
 ):

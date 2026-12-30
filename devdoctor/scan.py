@@ -294,18 +294,17 @@ def scan_path(
 
         if exiting:
             size = pending.pop(rel_dir, 0) + direct_bytes
-            newest = _newest(pending_mtime.pop(rel_dir, None), direct_mtime)
-            if newest is None:
-                newest = own_mtime
+            file_newest = _newest(pending_mtime.pop(rel_dir, None), direct_mtime)
+            reported_mtime = file_newest if file_newest is not None else own_mtime
             if parent_rel is None:
                 total_bytes = size
             else:
                 pending[parent_rel] = pending.get(parent_rel, 0) + size
-                if newest is not None:
-                    combined = _newest(pending_mtime.get(parent_rel), newest)
+                if file_newest is not None:
+                    combined = _newest(pending_mtime.get(parent_rel), file_newest)
                     if combined is not None:
                         pending_mtime[parent_rel] = combined
-                _offer(largest_dir_heap, size, rel_dir, top, newest)
+                _offer(largest_dir_heap, size, rel_dir, top, reported_mtime)
                 name = rel_dir.rsplit("/", 1)[-1]
                 if name in CACHE_DIR_NAMES:
                     cache_dirs.append(
@@ -313,7 +312,7 @@ def scan_path(
                             path=rel_dir,
                             name=name,
                             size_bytes=size,
-                            modified_ts=newest,
+                            modified_ts=reported_mtime,
                         )
                     )
             continue
