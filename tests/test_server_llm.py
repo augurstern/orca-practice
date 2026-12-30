@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 import urllib.error
@@ -356,7 +357,7 @@ def test_diagnose_end_to_end_with_stub_llm(
     # The API response itself keeps the real absolute path.
     status, latest, text = harness.get("/api/result")
     assert status == 200
-    assert latest["result"]["scan"]["root"] == str(root.resolve())
+    assert latest["result"]["scan"]["root"] == os.path.abspath(root)
     assert home in latest["result"]["scan"]["root"]
 
 

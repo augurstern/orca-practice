@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import threading
 import time
 import urllib.error
@@ -165,7 +166,7 @@ def test_scan_lifecycle_and_result(
     assert final["jobId"] == job_id
     result = final["result"]
     assert isinstance(result["scanned_at"], str)
-    assert result["scan"]["root"] == str(root.resolve())
+    assert result["scan"]["root"] == os.path.abspath(root)
     assert result["scan"]["top"] == 15
     assert result["scan"]["large_threshold_bytes"] == int(100 * 1024 * 1024)
     assert result["scan"]["largest_files"]
@@ -185,7 +186,7 @@ def test_scan_lifecycle_and_result(
     assert status == 202
     final_home = _wait_for_job(server, payload["jobId"])
     assert final_home["status"] == "done"
-    assert final_home["result"]["scan"]["root"] == str(tmp_path.resolve())
+    assert final_home["result"]["scan"]["root"] == os.path.abspath(tmp_path)
 
 
 def test_scan_running_conflict_and_final_result(
