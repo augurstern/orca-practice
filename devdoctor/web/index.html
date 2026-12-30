@@ -1,2 +1,224 @@
 ﻿<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>devdoctor</title></head><body><main></main></body></html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>devdoctor · 电脑体检</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<div class="stage">
+  <div class="sheet">
+    <header class="masthead">
+      <div>
+        <div class="brandmark"><span class="cross">✚</span> DEVDOCTOR</div>
+        <h1 class="title">电脑体检报告单</h1>
+        <div class="eyebrow">System Examination Report · 本地只读扫描</div>
+      </div>
+      <div class="mast-right">
+        <div class="reportno" id="reportNo">No. —</div>
+        <button class="btn btn-ghost" id="openSettings" type="button">设置</button>
+      </div>
+      <dl class="meta">
+        <div><dt>受检目录</dt><dd class="mono" id="metaPath">尚未体检</dd></div>
+        <div><dt>体检时间</dt><dd class="mono" id="metaTime">—</dd></div>
+        <div><dt>体检方式</dt><dd id="metaMethod">本地只读扫描 · 未改动任何文件</dd></div>
+        <div><dt>样本</dt><dd id="metaSample">—</dd></div>
+      </dl>
+    </header>
+
+    <div class="toolbar">
+      <label class="pathfield">
+        <span class="tag">Path</span>
+        <input id="scanPath" value="~" aria-label="扫描路径" spellcheck="false">
+      </label>
+      <button class="btn btn-primary" id="scanBtn" type="button">开始体检</button>
+    </div>
+    <div class="progress" id="progress" role="status" aria-live="polite"></div>
+
+    <div class="verdict">
+      <span class="stamp-label">总检提示</span>
+      <span id="verdictText">尚未开始体检。输入路径后点击「开始体检」。</span>
+    </div>
+
+    <section class="empty-card" id="emptyState">
+      <div class="empty-seal">待检</div>
+      <h2>还没有体检报告</h2>
+      <p>在上方输入要检查的目录，点击「开始体检」。devdoctor 只读取目录名、大小和时间等元数据，不会修改任何文件。</p>
+      <button class="btn btn-primary" id="emptyScanBtn" type="button">开始体检</button>
+    </section>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-page="overview" type="button">总览</button>
+      <button class="tab" data-page="dirs" type="button">大目录 <span class="n" id="countDirs">0</span></button>
+      <button class="tab" data-page="cache" type="button">缓存 <span class="n" id="countCache">0</span></button>
+      <button class="tab" data-page="files" type="button">大文件 <span class="n" id="countFiles">0</span></button>
+      <button class="tab" data-page="path" type="button">PATH <span class="n" id="countPath">0</span></button>
+      <button class="tab" data-page="report" type="button">医生意见</button>
+    </nav>
+
+    <main>
+      <section class="page active" id="page-overview">
+        <p class="section-label">检验指标</p>
+        <table class="indicators">
+          <thead>
+            <tr><th>项目</th><th>结果</th><th>参考 / 说明</th><th style="text-align:right">提示</th></tr>
+          </thead>
+          <tbody id="indicatorsBody"></tbody>
+        </table>
+
+        <div class="split">
+          <div>
+            <p class="section-label">大目录分布</p>
+            <ul class="bars" id="topDirsBars"></ul>
+            <p class="bars-foot">按递归占用排序 · 红色为缓存类目录 · 完整列表见「大目录」</p>
+          </div>
+          <aside class="note">
+            <div class="docline">
+              <span class="docseal">医</span>
+              <span class="who">体检医生</span>
+              <span class="tag">在线 LLM</span>
+            </div>
+            <p class="quote" id="docQuote">尚未生成诊断意见。</p>
+            <p class="doc-hint" id="docHint">到「医生意见」请医生看一次报告。</p>
+            <p class="doc-goto"><button class="linkbtn" data-goto="report" type="button">去请医生诊断 →</button></p>
+          </aside>
+        </div>
+        <p class="privacy-note">只发送目录名、大小、时间等元数据（家目录显示为 ~），不读取也不上传文件内容。</p>
+      </section>
+
+      <section class="page" id="page-dirs">
+        <p class="section-label" id="dirsLabel">大目录 · 按递归占用排序</p>
+        <table class="dtable" id="dirsTable">
+          <thead><tr><th style="width:48%">路径</th><th style="text-align:right">大小</th><th>最近修改</th><th style="text-align:right">追问医生</th></tr></thead>
+          <tbody id="dirsBody"></tbody>
+        </table>
+      </section>
+
+      <section class="page" id="page-cache">
+        <p class="section-label" id="cacheLabel">缓存与构建目录</p>
+        <table class="dtable" id="cacheTable">
+          <thead><tr><th style="width:42%">路径</th><th>类别</th><th style="text-align:right">大小</th><th>最近修改</th><th style="text-align:right">追问医生</th></tr></thead>
+          <tbody id="cacheBody"></tbody>
+        </table>
+      </section>
+
+      <section class="page" id="page-files">
+        <p class="section-label" id="filesLabel">大文件</p>
+        <table class="dtable" id="filesTable">
+          <thead><tr><th style="width:52%">路径</th><th style="text-align:right">大小</th><th>最近修改</th><th style="text-align:right">追问医生</th></tr></thead>
+          <tbody id="filesBody"></tbody>
+        </table>
+      </section>
+
+      <section class="page" id="page-path">
+        <p class="pfoot" id="pathSummary"></p>
+        <div class="pathgrid">
+          <div>
+            <p class="section-label"><span id="pathMissingCount">失效条目</span></p>
+            <ul class="plist" id="pathMissing"></ul>
+            <p class="pfoot">这些路径在磁盘上已不存在，通常是卸载工具或移动目录后留下的。v2 只提示，不修改 PATH。</p>
+          </div>
+          <div>
+            <p class="section-label"><span id="pathDupCount">重复条目</span></p>
+            <ul class="plist" id="pathDup"></ul>
+            <p class="pfoot">重复项一般不影响使用，只让 PATH 变长。v2 不做自动去重。</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="page" id="page-report">
+        <div class="diag-empty" id="diagEmpty">
+          <div class="bigseal">待诊</div>
+          <h2>请体检医生看一次报告</h2>
+          <p id="diagEmptyText">医生会根据这次扫描的脱敏摘要（目录名、大小、修改时间），按风险等级给出「处置建议」和「先别动」清单。只给建议，不执行任何操作。</p>
+          <div class="diag-not-config" id="diagNotConfigured" hidden>
+            <p>还没有配置在线体检医生，请先在设置里填写 API 地址、Key 和模型。</p>
+            <button class="btn" id="diagGoSettings" type="button">去设置</button>
+          </div>
+          <button class="btn btn-primary" id="diagnoseBtn" type="button">请医生诊断</button>
+          <p class="priv-inline">只发送目录名、大小、时间等元数据（家目录显示为 ~），不读取也不上传文件内容。</p>
+        </div>
+
+        <div class="diag-error" id="diagError" hidden>
+          <p id="diagErrorText"></p>
+          <button class="btn" id="diagRetryBtn" type="button">重试</button>
+        </div>
+
+        <div class="diag-loading" id="diagLoading"><div class="ring"></div>医生正在看报告…</div>
+
+        <div class="diag-result" id="diagResult">
+          <div class="seal" aria-hidden="true"><span class="s1">DEVDOCTOR</span><span class="s2">体检专用</span><span class="s3">已阅 · 建议复查</span></div>
+          <div id="diagBody">
+            <div class="diag-head">
+              <span class="who">体检医生 · 诊断意见</span>
+              <span class="meta2" id="diagMeta"></span>
+              <span class="spacer"></span>
+              <button class="btn btn-ghost" id="rediagnoseBtn" type="button">重新诊断</button>
+            </div>
+
+            <div class="summary-band">
+              <p class="section-label">总评</p>
+              <p id="diagSummary"></p>
+            </div>
+
+            <p class="section-label">处置建议 · 按优先级排序 · 只给建议，不执行</p>
+            <div class="orders" id="diagRecs"></div>
+
+            <div class="twocol">
+              <div>
+                <p class="section-label">先别动</p>
+                <ul class="dont" id="diagDont"></ul>
+              </div>
+              <div>
+                <p class="section-label">生活习惯建议</p>
+                <ul class="habits" id="diagHabits"></ul>
+              </div>
+            </div>
+            <p class="priv-inline">只发送目录名、大小、时间等元数据（家目录显示为 ~），不读取也不上传文件内容。</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <span class="lock">只读</span>
+      <span>只发送目录名、大小、时间等元数据（家目录显示为 ~），不读取也不上传文件内容。v2 不会删除、移动或修改任何文件。</span>
+      <span class="spacer"></span>
+      <span class="sig">devdoctor · 本地只读体检</span>
+    </footer>
+  </div>
+</div>
+
+<div class="mask" id="settingsMask" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+  <div class="modal">
+    <div class="m-eyebrow">LLM SETTINGS</div>
+    <h2 id="settingsTitle">设置在线体检医生</h2>
+    <p class="lead">体检医生使用 OpenAI 兼容接口。Key 只保存在本机配置文件里、只由本地后端使用，不会回显到页面，也不会写进日志。</p>
+    <div class="frow">
+      <label for="fBase">API 地址 · base_url</label>
+      <input id="fBase" placeholder="https://api.openai.com/v1" spellcheck="false" autocomplete="off">
+      <div class="hint">通常以 /v1 结尾；DeepSeek 可填 https://api.deepseek.com/v1</div>
+    </div>
+    <div class="frow">
+      <label for="fModel">模型 · model</label>
+      <input id="fModel" placeholder="gpt-4o-mini / deepseek-chat" spellcheck="false" autocomplete="off">
+    </div>
+    <div class="frow">
+      <label for="fKey">API Key</label>
+      <input id="fKey" type="password" placeholder="请输入 API Key" autocomplete="off" spellcheck="false">
+      <div class="hint" id="keyHint">已保存时不会回显明文；留空即保持不变。</div>
+    </div>
+    <label class="check-row"><input type="checkbox" id="clearKey"> 清除已保存的 Key</label>
+    <div class="priv">只发送目录名、大小、时间等元数据（家目录显示为 ~），不读取也不上传文件内容。</div>
+    <div class="modal-error" id="settingsError" role="alert"></div>
+    <div class="m-actions">
+      <button class="btn" id="cancelSettings" type="button">取消</button>
+      <button class="btn btn-primary" id="saveSettings" type="button">保存设置</button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
